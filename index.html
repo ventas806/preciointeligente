@@ -888,7 +888,7 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
 
           <div class="form-field">
             <label>Costo Proveedor USD *</label>
-            <input type="number" id="fCostoUSD" placeholder="0.00" step="0.01" oninput="calcularPreview()">
+            <input type="number" id="fCostoUSD" placeholder="0.00" step="0.01" oninput="aplicarReservaPerdidas();calcularPreview()">
           </div>
           <div class="form-field">
             <label>Flete/Import LPS</label>
@@ -896,7 +896,8 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
           </div>
           <div class="form-field">
             <label>Costo Extra USD</label>
-            <input type="number" id="fCostoExtra" placeholder="0.00" step="0.01" oninput="calcularPreview()">
+            <input type="number" id="fCostoExtra" placeholder="0.00" step="0.01" oninput="_costoExtraAuto=false;actualizarHintReserva();calcularPreview()">
+            <div class="hint" id="fCostoExtraHint"></div>
           </div>
           <div class="form-field">
             <label>Ingrese Descuento % <span style="font-size:10px;color:var(--text3);font-weight:400;text-transform:none">(opcional — afecta precio final)</span></label>
@@ -1451,6 +1452,7 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
             <tr><td>Email Alertas Stock</td><td><input type="text" id="pEmailAlert" placeholder="correo@focusstore.hn"></td></tr>
             <tr><td>Comisión Global Vendedores (%)</td><td><input type="number" id="pComisionVentas" step="0.1" min="0" max="100" placeholder="10"></td></tr>
             <tr><td>Envío por Defecto (LPS)</td><td><input type="number" id="pEnvioDefecto" step="1" min="0" placeholder="120"></td></tr>
+            <tr><td>Reserva por pérdidas en importación (%)<div style="font-size:11px;color:var(--text3);margin-top:2px">Se suma como Costo Extra USD sobre el Costo Proveedor al ingresar productos nuevos (quebrados, mal estado). No recalcula los existentes.</div></td><td><input type="number" id="pReservaPerdidas" step="0.1" min="0" max="100" placeholder="2"></td></tr>
           </tbody></table>
         </div>
         <div class="param-section">
@@ -3540,6 +3542,7 @@ let parametros = {
   tipoCambio: 27,
   isvNuevo: 0.15,
   isvUsado: 0,
+  reservaPerdidasPct: 2,   // % sobre Costo Proveedor que se pre-llena como Costo Extra USD en productos nuevos
   emailAlert: 'admin@focusstore.hn',
   bandas: [
     { banda:'Bajo',    excelente:.60, normal:.56, alto:.52, desde:0,      hasta:30     },
@@ -5179,6 +5182,8 @@ function crearNuevoDesdesBusqueda(skuBusqueda) {
     const el = document.getElementById(id);
     if(el) el.value = '';
   });
+  _costoExtraAuto = true;
+  actualizarHintReserva();
   document.getElementById('fEstado').value = 'Nuevo';
   document.getElementById('fNivel').value  = 'Normal';
   document.getElementById('fOverrideBanda').value = '';
@@ -5228,6 +5233,9 @@ function duplicarProducto(id) {
   document.getElementById('fMinStock').value      = p.minStock !== undefined ? p.minStock : 0;
   document.getElementById('fCostoUSD').value      = p.costoUSD || '';
   document.getElementById('fCostoExtra').value    = p.costoExtra || '';
+  // El duplicado es un producto NUEVO: lleva la reserva por pérdidas sobre su costo
+  _costoExtraAuto = true;
+  aplicarReservaPerdidas();
   document.getElementById('fFlete').value         = p.fleteL || '';
   document.getElementById('fNota').value          = p.nota || '';
 
@@ -5290,6 +5298,8 @@ function editarProducto(id) {
   document.getElementById('fMinStock').value = p.minStock !== undefined ? p.minStock : 0;
   document.getElementById('fCostoUSD').value=p.costoUSD||'';
   document.getElementById('fCostoExtra').value=p.costoExtra||'';
+  _costoExtraAuto = false;   // producto existente: no recalcular la reserva
+  actualizarHintReserva();
   document.getElementById('fFlete').value=p.fleteL||'';
   document.getElementById('fUrl1').value=p.url1||'';
   document.getElementById('fUrl2').value=p.url2||'';
@@ -5435,8 +5445,49 @@ function onUrl2Change(val) {
   else abrirBtn.style.display = 'none';
 }
 
+// ── Reserva por pérdidas en importación ──────────────────────────────
+// En productos NUEVOS el "Costo Extra USD" se pre-llena con X% del Costo
+// Proveedor (X = parámetro reservaPerdidasPct, 2% por defecto). Sigue al
+// costo mientras nadie lo toque; si el usuario lo escribe a mano, se respeta.
+// Al EDITAR un producto existente no se recalcula nada.
+let _costoExtraAuto = true;
+
+function reservaPerdidasPct() {
+  const v = parseFloat(parametros.reservaPerdidasPct);
+  return isFinite(v) && v >= 0 ? v : 2;
+}
+
+function aplicarReservaPerdidas() {
+  if (!_costoExtraAuto || editingId) return;
+  const costo = parseFloat(document.getElementById('fCostoUSD').value) || 0;
+  const el = document.getElementById('fCostoExtra');
+  if (el) el.value = costo > 0 ? (Math.round(costo * reservaPerdidasPct()) / 100).toFixed(2) : '';
+  actualizarHintReserva();
+}
+
+function usarReservaPerdidas() {
+  _costoExtraAuto = true;
+  aplicarReservaPerdidas();
+  calcularPreview();
+}
+
+function actualizarHintReserva() {
+  const h = document.getElementById('fCostoExtraHint');
+  if (!h) return;
+  const pct = reservaPerdidasPct();
+  if (editingId) {
+    h.innerHTML = 'Producto existente: la reserva no se recalcula';
+  } else if (_costoExtraAuto) {
+    h.innerHTML = `🛡️ Reserva por pérdidas: <b>${pct}%</b> del Costo Proveedor (automático · editable)`;
+  } else {
+    h.innerHTML = `✏️ Valor manual · <a href="#" onclick="usarReservaPerdidas();return false" style="color:var(--accent)">usar ${pct}% automático</a>`;
+  }
+}
+
 function limpiarForm() {
   ['fSku','fCantidad','fProducto','fCostoUSD','fCostoExtra','fFlete','fUrl1','fUrl2','fNota','fMinStock','fDescuento','fAjusteManual'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+  _costoExtraAuto = true;
+  actualizarHintReserva();
   document.getElementById('fEstado').value='Nuevo';
   document.getElementById('fNivel').value='Excelente';
   document.getElementById('fOverrideBanda').value='';
@@ -6031,6 +6082,7 @@ function initParametrosForm() {
   document.getElementById('pEmailAlert').value=parametros.emailAlert||'';
   const pCom=document.getElementById('pComisionVentas'); if(pCom) pCom.value=parametros.comisionVentas||10;
   const pEnv=document.getElementById('pEnvioDefecto'); if(pEnv) pEnv.value=parametros.envioDefecto!=null?parametros.envioDefecto:120;
+  const pRes=document.getElementById('pReservaPerdidas'); if(pRes) pRes.value=reservaPerdidasPct();
   // Identidad empresa
   const pFirma=document.getElementById('pFirmaUrl');
   if(pFirma){
@@ -6306,6 +6358,7 @@ async function guardarParametros() {
   parametros.emailAlert     = document.getElementById('pEmailAlert').value;
   const pCom=document.getElementById('pComisionVentas'); if(pCom) parametros.comisionVentas=parseFloat(pCom.value)||10;
   const pEnv=document.getElementById('pEnvioDefecto');   if(pEnv && pEnv.value!=='') parametros.envioDefecto=parseFloat(pEnv.value)||0;
+  const pRes=document.getElementById('pReservaPerdidas'); if(pRes && pRes.value!=='') parametros.reservaPerdidasPct=Math.max(0, parseFloat(pRes.value)||0);
 
   // Wix API Key
   const wixKeyInput = document.getElementById('pWixApiKey');
@@ -6341,7 +6394,7 @@ async function guardarParametros() {
 
   mostrarCargando('💾 Guardando parámetros...');
   try {
-    const claves = ['tipoCambio','isvNuevo','isvUsado','emailAlert','bandas','roiRef','descMax','categorias','subcategorias','comisionVentas','envioDefecto','metodosPago','metodosEnvio','empresa','slogan','direccion','tel','email'];
+    const claves = ['tipoCambio','isvNuevo','isvUsado','emailAlert','bandas','roiRef','descMax','categorias','subcategorias','comisionVentas','envioDefecto','reservaPerdidasPct','metodosPago','metodosEnvio','empresa','slogan','direccion','tel','email'];
     for(const clave of claves) {
       await sbSaveParametro(clave, parametros[clave]);
     }
