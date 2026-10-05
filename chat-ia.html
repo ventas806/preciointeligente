@@ -74,6 +74,12 @@
   .metodoBtn:active { transform:scale(.98); }
   #btnCancelarVenta { padding:11px; border:none; border-radius:10px; font-size:14px; font-weight:700; cursor:pointer; background:#eee; color:#555; }
 
+  /* Confirmación de cambio de inventario (separada de la venta) */
+  #stockBar { display:none; flex-direction:column; gap:8px; padding:10px 12px; background:#fff1f0; border-top:2px solid #c62828; }
+  #stockBar .lbl { font-size:11px; font-weight:700; color:#8e1b1b; text-transform:uppercase; letter-spacing:.02em; }
+  #btnConfirmarStock { width:100%; padding:13px 14px; border:none; border-radius:10px; font-size:14px; font-weight:800; cursor:pointer; background:#c62828; color:#fff; }
+  #btnCancelarStock { padding:11px; border:none; border-radius:10px; font-size:14px; font-weight:700; cursor:pointer; background:#eee; color:#555; }
+
   #previews { display:none; gap:8px; padding:8px 12px 0; flex-wrap:wrap; }
   #previews .pv { position:relative; }
   #previews img { height:64px; border-radius:8px; border:2px solid var(--gold); }
@@ -124,6 +130,11 @@
     <div class="lbl" id="confirmLbl">👇 Elegí</div>
     <div id="metodosList"></div>
     <button id="btnCancelarVenta">❌ Cancelar venta</button>
+  </div>
+  <div id="stockBar">
+    <div class="lbl" id="stockLbl">📦 Cambio de inventario</div>
+    <button id="btnConfirmarStock">✅ Confirmar cambio</button>
+    <button id="btnCancelarStock">❌ Cancelar</button>
   </div>
   <div id="previews"></div>
   <div id="inputBar">
@@ -233,9 +244,10 @@ async function iniciarChat() {
     const j = await api({ accion:'historial' });
     (j.mensajes || []).forEach(m => addMsg(m.rol, m.contenido));
     if (!j.mensajes || j.mensajes.length === 0) {
-      addMsg('bot', '¡Hola ' + nombre + '! 👋 Puedo ayudarte con tres cosas:\n\n🧾 *Registrar una venta:* mandame el *print* del producto o carrito + el *nombre del cliente* y te la armo (queda en el Módulo de Ventas a tu nombre).\n\n💳 *Generar un link de pago:* pedime algo como *"hazme un link de pago de 1500 por una reparación"* y te mando el link de Tilopay. Apenas el cliente pague, te aviso acá mismo. 🔔\n\n📍 *Ubicación en bodega:* preguntame *"dónde está [SKU o nombre]"* y te digo en qué bodega y estante está.');
+      addMsg('bot', '¡Hola ' + nombre + '! 👋 Puedo ayudarte con cuatro cosas:\n\n🧾 *Registrar una venta:* mandame el *print* del producto o carrito + el *nombre del cliente* y te la armo (queda en el Módulo de Ventas a tu nombre).\n\n💳 *Generar un link de pago:* pedime algo como *"hazme un link de pago de 1500 por una reparación"* y te mando el link de Tilopay. Apenas el cliente pague, te aviso acá mismo. 🔔\n\n📍 *Ubicación y precio:* preguntame *"dónde está [SKU o nombre]"* y te digo bodega, estante y precio de venta.\n\n📦 *Inventario:* decime *"ponelo agotado"* o *"dejá el stock en 3"* (con la foto o el SKU) y te lo dejo listo para confirmar con un botón. Solo admin y gerencia.');
     }
     confirmBar(!!j.borrador, j.metodosPago, j.metodosEnvio);
+    stockBar(j.stockPendiente);
   } catch (e) { addAviso(e.message); }
   // Notificaciones de pago: al abrir y luego cada 25s mientras el chat esté abierto
   revisarPagos();
@@ -293,15 +305,34 @@ async function enviar() {
   addMsg('user', texto, thumbs);
   $('txt').value = ''; $('txt').style.height = 'auto';
   imgs = []; pintarPreviews();
-  confirmBar(false); typing(true); $('btnEnviar').disabled = true;
+  confirmBar(false); stockBar(null); typing(true); $('btnEnviar').disabled = true;
   try {
     const j = await api(payload);
     typing(false);
     addMsg('bot', j.respuesta);
     confirmBar(!!j.borrador, j.metodosPago, j.metodosEnvio);
+    stockBar(j.stockPendiente);
   } catch (e) { typing(false); addAviso('⚠️ ' + e.message); }
   $('btnEnviar').disabled = false;
 }
+
+// ---------- cambio de inventario: se aplica solo con este botón ----------
+function stockBar(p) {
+  if (!p) { $('stockBar').style.display = 'none'; return; }
+  $('stockLbl').textContent = `📦 ${p.nombre} · stock ${p.antes} → ${p.cantidad}`;
+  $('btnConfirmarStock').textContent = p.cantidad === 0 ? '✅ Sí, marcar AGOTADO (stock 0)' : `✅ Sí, dejar el stock en ${p.cantidad}`;
+  $('stockBar').style.display = 'flex';
+}
+$('btnConfirmarStock').onclick = async () => {
+  $('stockBar').style.display = 'none'; typing(true);
+  try { const j = await api({ accion:'confirmar_stock', token }); typing(false); addMsg('bot', j.respuesta); }
+  catch (e) { typing(false); addAviso('⚠️ ' + e.message); }
+};
+$('btnCancelarStock').onclick = async () => {
+  $('stockBar').style.display = 'none';
+  try { const j = await api({ accion:'cancelar_stock', token }); addMsg('bot', j.respuesta); }
+  catch (e) { addAviso('⚠️ ' + e.message); }
+};
 
 $('metodosList').addEventListener('click', async (e) => {
   const btn = e.target.closest('.metodoBtn');
