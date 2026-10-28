@@ -889,6 +889,7 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
           <div class="form-field">
             <label>Costo Proveedor USD *</label>
             <input type="number" id="fCostoUSD" placeholder="0.00" step="0.01" oninput="aplicarReservaPerdidas();calcularPreview()">
+            <div class="hint" id="fTcHint"></div>
           </div>
           <div class="form-field">
             <label>Flete/Import LPS</label>
@@ -1446,7 +1447,7 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
         <div class="param-section">
           <h3>💱 Parámetros Generales</h3>
           <table class="param-table"><thead><tr><th>Parámetro</th><th>Valor</th></tr></thead><tbody>
-            <tr><td>Tipo de Cambio LPS/USD</td><td><input type="number" id="pTipoCambio" step="0.01"></td></tr>
+            <tr><td>Tipo de Cambio LPS/USD<div class="hint" id="pTcHint" style="font-weight:400"></div></td><td><input type="number" id="pTipoCambio" step="0.01"></td></tr>
             <tr><td>ISV Honduras Nuevo (%)</td><td><input type="number" id="pIsvNuevo" step="0.01"></td></tr>
             <tr><td>ISV Honduras Usado (%)</td><td><input type="number" id="pIsvUsado" step="0.01"></td></tr>
             <tr><td>Email Alertas Stock</td><td><input type="text" id="pEmailAlert" placeholder="correo@focusstore.hn"></td></tr>
@@ -3118,6 +3119,7 @@ function rowToProducto(r) {
     webPublicado:  r.web_publicado || false,
     invelec:        r.invelec        || false,
     descontinuado:  r.descontinuado  || false,
+    tipoCambio:    parseFloat(r.tipo_cambio)  || 0,
     fechaIngreso:  r.fecha_ingreso || '',
     ultimaModif:   r.ultima_modif  || ''
   };
@@ -3158,6 +3160,7 @@ function productoToRow(p) {
     web_publicado:  p.webPublicado   || false,
     invelec:        p.invelec        || false,
     descontinuado:  p.descontinuado  || false,
+    tipo_cambio:    parseFloat(p.tipoCambio) || null,
     fecha_ingreso:  p.fechaIngreso   || new Date().toISOString(),
     ultima_modif:   p.ultimaModif    || new Date().toISOString(),
     ingresado_por:  p.ingresadoPor   || (currentUser ? currentUser.user : '')
@@ -3295,6 +3298,7 @@ async function sbSavePendiente(p) {
     cantidad:      parseInt(p.cantidad)     || 0,
     url1:          p.url1 || '', url2: p.url2 || '',
     nota:          p.nota || '', imagen: p.imagen || null,
+    tipo_cambio:   parseFloat(p.tipoCambio) || null,
     enviado_por:   currentUser?.user || '',
     fecha_envio:   new Date().toISOString()
   };
@@ -3619,7 +3623,8 @@ let productosPendientes = [];
 
 // ===== CÁLCULOS =====
 function calcProd(p) {
-  const tc = parametros.tipoCambio;
+  // Cada producto conserva la tasa con la que se ingresó/editó; si no tiene, usa la de Parámetros
+  const tc = parseFloat(p.tipoCambio) || parametros.tipoCambio;
   const costoExtraUSD = parseFloat(p.costoExtra)||0;
   const costoProvUSD  = parseFloat(p.costoUSD)||0;
   const fleteL        = parseFloat(p.fleteL)||0;
@@ -4047,6 +4052,7 @@ async function sincronizarSilencioso() {
           ajusteManual: parseFloat(r.ajuste_manual)||0, descuento: parseFloat(r.descuento)||0,
           minStock: parseInt(r.min_stock)||0, cantidad: parseInt(r.cantidad)||0,
           url1: r.url1||'', url2: r.url2||'', nota: r.nota||'', imagen: r.imagen||null,
+          tipoCambio: parseFloat(r.tipo_cambio)||0,
           _ingresadoPor: r.enviado_por||'',
           _fechaPendiente: r.fecha_envio ? new Date(r.fecha_envio).toLocaleString('es-HN') : '',
           _pendiente: true,
@@ -4126,6 +4132,7 @@ async function cargarDesdeSheetsYRenderizar() {
         cantidad:      parseInt(r.cantidad)       || 0,
         url1: r.url1||'', url2: r.url2||'',
         nota: r.nota||'', imagen: r.imagen||null,
+        tipoCambio: parseFloat(r.tipo_cambio)||0,
         _ingresadoPor:   r.enviado_por || '',
         _fechaPendiente: r.fecha_envio ? new Date(r.fecha_envio).toLocaleString('es-HN') : '',
         _pendiente: true,
@@ -4865,6 +4872,7 @@ function renderTablaProductos() {
 
 // ===== CALC PREVIEW =====
 function calcularPreview() {
+  actualizarHintTC();
   const costoUSD      = parseFloat(document.getElementById('fCostoUSD').value)||0;
   const costoExtra    = parseFloat(document.getElementById('fCostoExtra').value)||0;
   const fleteL        = parseFloat(document.getElementById('fFlete').value)||0;
@@ -4882,7 +4890,7 @@ function calcularPreview() {
   const inpDeFin = document.getElementById('fDescuento');
   let estrategiaFinActiva = false;
   if (costoUSD > 0 && !editingId) { // solo productos nuevos/duplicados — al editar no se tocan los valores
-    const bandaPre = calcProd({costoExtra, costoUSD, fleteL, estado, nivel, cantidad, overrideBanda, ajusteManual:0, descuento:0}).bandaEfectiva;
+    const bandaPre = calcProd({costoExtra, costoUSD, fleteL, estado, nivel, cantidad, overrideBanda, ajusteManual:0, descuento:0, tipoCambio: tcFormulario()}).bandaEfectiva;
     const esComboFin = bandaPre === 'Premium' || (bandaPre === 'Alto' && (nivel === 'Normal' || nivel === 'Alto'));
     if (esComboFin && inpAjFin.value === '' && inpDeFin.value === '') {
       inpAjFin.value = 21; inpDeFin.value = 13;
@@ -4907,7 +4915,7 @@ function calcularPreview() {
     return;
   }
 
-  const tmp = {costoExtra, costoUSD, fleteL, estado, nivel, cantidad, overrideBanda, ajusteManual, descuento};
+  const tmp = {costoExtra, costoUSD, fleteL, estado, nivel, cantidad, overrideBanda, ajusteManual, descuento, tipoCambio: tcFormulario()};
   const c = calcProd(tmp);
 
   const tieneDescPersonal = descuentoRaw !== '' && parseFloat(descuentoRaw) > 0;
@@ -5075,6 +5083,7 @@ async function guardarProducto() {
     nota:document.getElementById('fNota').value,
     imagen:imgDataURL,
     ultimaModif:now,
+    tipoCambio: tcFormulario(),
     webPublicado: editingId ? (productos.find(p=>p.id===editingId)||{}).webPublicado||false : false
   };
 
@@ -5300,6 +5309,8 @@ function editarProducto(id) {
   document.getElementById('fCostoExtra').value=p.costoExtra||'';
   _costoExtraAuto = false;   // producto existente: no recalcular la reserva
   actualizarHintReserva();
+  _tcProductoEdit = parseFloat(p.tipoCambio) || 0;
+  _tcActualizar = true;
   document.getElementById('fFlete').value=p.fleteL||'';
   document.getElementById('fUrl1').value=p.url1||'';
   document.getElementById('fUrl2').value=p.url2||'';
@@ -5469,6 +5480,26 @@ function usarReservaPerdidas() {
   _costoExtraAuto = true;
   aplicarReservaPerdidas();
   calcularPreview();
+}
+
+// ===== TASA DE CAMBIO POR PRODUCTO =====
+// Los productos guardan su tasa: al subir la tasa en Parámetros solo cambian los nuevos
+// y los que se editen (con opción de conservar la tasa anterior al editar).
+let _tcProductoEdit = 0;   // tasa guardada del producto en edición (0 = sin tasa propia)
+let _tcActualizar   = true; // al editar: pasar el producto a la tasa actual al guardar
+function tcGlobal() { return parseFloat(parametros.tipoCambio) || 27; }
+function tcFormulario() {
+  return (editingId && _tcProductoEdit && !_tcActualizar) ? _tcProductoEdit : tcGlobal();
+}
+function actualizarHintTC() {
+  const h = document.getElementById('fTcHint');
+  if (!h) return;
+  const g = tcGlobal();
+  if (editingId && _tcProductoEdit && Math.abs(_tcProductoEdit - g) > 0.0001) {
+    h.innerHTML = `💱 Este producto tiene tasa <b>L ${_tcProductoEdit.toFixed(2)}</b> · <label style="cursor:pointer;white-space:nowrap"><input type="checkbox" ${_tcActualizar ? 'checked' : ''} onchange="_tcActualizar=this.checked;calcularPreview()" style="vertical-align:middle"> pasar a la tasa actual <b>L ${g.toFixed(2)}</b></label>`;
+  } else {
+    h.innerHTML = `💱 Tasa de cambio: L ${g.toFixed(2)}`;
+  }
 }
 
 function actualizarHintReserva() {
@@ -5730,6 +5761,7 @@ async function aprobarPendiente() {
   prodFinal.id = targetIdx >= 0 ? p._editaId : p.id;
   if (targetIdx >= 0) prodFinal.fechaIngreso = base.fechaIngreso || prodFinal.fechaIngreso;
   delete prodFinal._ingresadoPor; delete prodFinal._fechaPendiente; delete prodFinal._pendiente; delete prodFinal._editaId;
+  prodFinal.tipoCambio = parseFloat(p.tipoCambio) || parseFloat(base.tipoCambio) || tcGlobal();
 
   const c = calcProd(prodFinal);
   const conCalc = {...prodFinal, costoTotalUSD:+c.costoTotalUSD.toFixed(2), costoTotalLPS:+c.costoTotalLPS.toFixed(2), bandaEfectiva:c.bandaEfectiva, margenFinal:+c.margenFinal.toFixed(4), precioNeto:+c.precioNeto.toFixed(2), precioConISV:+c.precioConISV.toFixed(2), descMaxRef:+c.descMax.toFixed(4), precioFinalDesc:+c.precioFinalDesc.toFixed(2), cantDescLPS:+c.cantDescLPS.toFixed(2), utilBrutaLPS:+c.utilBrutaLPS.toFixed(2), roiCostoPct:+c.roi.toFixed(4)};
@@ -5761,6 +5793,7 @@ async function aprobarDirecto(id) {
   prodFinal.id = targetIdx >= 0 ? p._editaId : p.id;
   if (targetIdx >= 0) prodFinal.fechaIngreso = base.fechaIngreso || prodFinal.fechaIngreso;
   delete prodFinal._ingresadoPor; delete prodFinal._fechaPendiente; delete prodFinal._pendiente; delete prodFinal._editaId;
+  prodFinal.tipoCambio = parseFloat(p.tipoCambio) || parseFloat(base.tipoCambio) || tcGlobal();
 
   const c = calcProd(prodFinal);
   const conCalc = {...prodFinal, costoTotalUSD:+c.costoTotalUSD.toFixed(2), costoTotalLPS:+c.costoTotalLPS.toFixed(2), bandaEfectiva:c.bandaEfectiva, margenFinal:+c.margenFinal.toFixed(4), precioNeto:+c.precioNeto.toFixed(2), precioConISV:+c.precioConISV.toFixed(2), descMaxRef:+c.descMax.toFixed(4), precioFinalDesc:+c.precioFinalDesc.toFixed(2), cantDescLPS:+c.cantDescLPS.toFixed(2), utilBrutaLPS:+c.utilBrutaLPS.toFixed(2), roiCostoPct:+c.roi.toFixed(4)};
@@ -6077,6 +6110,12 @@ function renderResumen() {
 // ===== PARÁMETROS =====
 function initParametrosForm() {
   document.getElementById('pTipoCambio').value=parametros.tipoCambio;
+  const _tcH = document.getElementById('pTcHint');
+  if (_tcH) {
+    const g = tcGlobal();
+    const viejos = productos.filter(p => p.tipoCambio && Math.abs(p.tipoCambio - g) > 0.0001).length;
+    _tcH.innerHTML = 'Aplica a productos nuevos y a los que se editen' + (viejos ? ` · <b>${viejos}</b> producto${viejos===1?'':'s'} con tasa anterior` : '');
+  }
   document.getElementById('pIsvNuevo').value=(parametros.isvNuevo*100).toFixed(0);
   document.getElementById('pIsvUsado').value=(parametros.isvUsado*100).toFixed(0);
   document.getElementById('pEmailAlert').value=parametros.emailAlert||'';
