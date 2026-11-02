@@ -530,8 +530,9 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
             <div class="form-field"><label>Nivel Compra</label>
               <select id="epNivel" onchange="recalcPendientePreview()"><option value="Excelente">Excelente</option><option value="Normal">Normal</option><option value="Alto">Alto</option></select>
             </div>
-            <div class="form-field"><label>Costo Proveedor USD</label><input type="number" id="epCostoUSD" step="0.01" oninput="recalcPendientePreview()"></div>
-            <div class="form-field"><label>Costo Extra USD</label><input type="number" id="epCostoExtra" step="0.01" oninput="recalcPendientePreview()"></div>
+            <div class="form-field"><label>Costo Proveedor USD</label><input type="number" id="epCostoUSD" step="0.01" oninput="aplicarReservaPendiente();recalcPendientePreview()"></div>
+            <div class="form-field"><label>Costo Extra USD</label><input type="number" id="epCostoExtra" step="0.01" oninput="_epExtraAuto=false;actualizarHintReservaPend();recalcPendientePreview()">
+              <div class="hint" id="epCostoExtraHint"></div></div>
             <div class="form-field"><label>Flete LPS</label><input type="number" id="epFlete" step="0.01" oninput="recalcPendientePreview()"></div>
             <div class="form-field"><label>Ajuste Manual %</label><input type="number" id="epAjuste" step="0.1" oninput="recalcPendientePreview()"></div>
             <div class="form-field"><label>Descuento %</label><input type="number" id="epDescuento" step="0.1" oninput="recalcPendientePreview()"></div>
@@ -5482,6 +5483,37 @@ function usarReservaPerdidas() {
   calcularPreview();
 }
 
+function reservaDe(costoUSD) {
+  const costo = parseFloat(costoUSD) || 0;
+  return costo > 0 ? Math.round(costo * reservaPerdidasPct()) / 100 : 0;
+}
+
+// Misma reserva en el modal de Aprobación: si se corrige el Costo Proveedor,
+// el Costo Extra lo sigue mientras sea el automático (no si se escribió a mano).
+let _epExtraAuto = true;
+
+function aplicarReservaPendiente() {
+  if (!_epExtraAuto) return;
+  const r = reservaDe(document.getElementById('epCostoUSD').value);
+  document.getElementById('epCostoExtra').value = r > 0 ? r.toFixed(2) : '';
+  actualizarHintReservaPend();
+}
+
+function usarReservaPendiente() {
+  _epExtraAuto = true;
+  aplicarReservaPendiente();
+  recalcPendientePreview();
+}
+
+function actualizarHintReservaPend() {
+  const h = document.getElementById('epCostoExtraHint');
+  if (!h) return;
+  const pct = reservaPerdidasPct();
+  h.innerHTML = _epExtraAuto
+    ? `🛡️ Reserva por pérdidas: <b>${pct}%</b> del Costo Proveedor (automático · editable)`
+    : `✏️ Valor manual · <a href="#" onclick="usarReservaPendiente();return false" style="color:var(--accent)">usar ${pct}% automático</a>`;
+}
+
 // ===== TASA DE CAMBIO POR PRODUCTO =====
 // Los productos guardan su tasa: al subir la tasa en Parámetros solo cambian los nuevos
 // y los que se editen (con opción de conservar la tasa anterior al editar).
@@ -5635,6 +5667,10 @@ function abrirEditarPendiente(id) {
   document.getElementById('epImagen').value       = p.imagen||'';
   const _epImg = document.getElementById('epImagenPreview');
   _epImg.src = p.imagen||''; _epImg.style.visibility = p.imagen ? 'visible' : 'hidden';
+  // La reserva sigue al costo si el Costo Extra está vacío o es exactamente el X% automático
+  const _ce = parseFloat(p.costoExtra) || 0;
+  _epExtraAuto = !_ce || Math.abs(_ce - reservaDe(p.costoUSD)) < 0.011;
+  actualizarHintReservaPend();
   abrirModal('modalEditarPendiente');
   // Aplicar la estrategia de extra-financiamiento y refrescar la vista previa
   recalcPendientePreview();
