@@ -1623,6 +1623,7 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
         </select>
         <input type="text" id="gFiltBuscar" placeholder="🔍 Buscar..." oninput="renderGastos()" style="padding:7px 12px;border-radius:var(--radius2);border:1px solid var(--border);background:var(--bg3);color:var(--text);font-size:13px;min-width:180px">
         <div style="flex:1"></div>
+        <button class="btn btn-ghost btn-sm" onclick="abrirExportarGastos()" style="font-weight:700">📥 Exportar Excel</button>
         <button class="btn btn-ghost btn-sm" onclick="renderReportesGastos()" style="font-weight:700">📊 Reportes</button>
         <button class="btn btn-ghost btn-sm" onclick="cargarGastos()">🔄</button>
       </div>
@@ -17705,6 +17706,186 @@ async function cambiarEstadoGasto(id) {
 }
 
 // ── Reportes ──────────────────────────────────────────────────────
+// ── Exportar a Excel para el contador ─────────────────────────────
+// Hoja "Resumen" (totales por categoría, subcategoría, centro y método, con fórmulas)
+// y hoja "Detalle" (un gasto por fila con observaciones de lo que falta documentar).
+const _isoLocal = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+
+function abrirExportarGastos() {
+  const mes = document.getElementById('gFiltMes')?.value || '';
+  if (mes) {
+    const [y, m] = mes.split('-').map(Number);
+    document.getElementById('gExpDesde').value = `${mes}-01`;
+    document.getElementById('gExpHasta').value = _isoLocal(new Date(y, m, 0));
+  } else periodoExportGastos('mes', true);
+  resumenExportGastos();
+  document.getElementById('modalExportGastos').style.display = 'flex';
+}
+
+function periodoExportGastos(tipo, sinResumen) {
+  const h = new Date(); let a, b;
+  if (tipo === 'mes')     { a = new Date(h.getFullYear(), h.getMonth(), 1);     b = new Date(h.getFullYear(), h.getMonth()+1, 0); }
+  if (tipo === 'mesAnt')  { a = new Date(h.getFullYear(), h.getMonth()-1, 1);   b = new Date(h.getFullYear(), h.getMonth(), 0); }
+  if (tipo === 'anio')    { a = new Date(h.getFullYear(), 0, 1);                b = new Date(h.getFullYear(), 11, 31); }
+  if (tipo === 'anioAnt') { a = new Date(h.getFullYear()-1, 0, 1);              b = new Date(h.getFullYear()-1, 11, 31); }
+  document.getElementById('gExpDesde').value = _isoLocal(a);
+  document.getElementById('gExpHasta').value = _isoLocal(b);
+  if (!sinResumen) resumenExportGastos();
+}
+
+function gastosParaExportar() {
+  const desde = document.getElementById('gExpDesde').value;
+  const hasta = document.getElementById('gExpHasta').value;
+  const conFiltros = document.getElementById('gExpFiltros').checked;
+  const anulados   = document.getElementById('gExpAnulados').checked;
+  const cat    = conFiltros ? (document.getElementById('gFiltCat')?.value||'')    : '';
+  const estado = conFiltros ? (document.getElementById('gFiltEstado')?.value||'') : '';
+  const cc     = conFiltros ? (document.getElementById('gFiltCC')?.value||'')     : '';
+  return gastos.filter(g => {
+    const f = (g.fecha||'').slice(0,10);
+    if (!f || (desde && f < desde) || (hasta && f > hasta)) return false;
+    if (!anulados && g.estado === 'anulado') return false;
+    if (cat && g.categoria !== cat) return false;
+    if (estado && g.estado !== estado) return false;
+    if (cc && g.centro_costo !== cc) return false;
+    return true;
+  }).sort((a,b) => (a.fecha||'').localeCompare(b.fecha||'') || (a.created_at||'').localeCompare(b.created_at||''));
+}
+
+function resumenExportGastos() {
+  const el = document.getElementById('gExpResumen');
+  const desde = document.getElementById('gExpDesde').value, hasta = document.getElementById('gExpHasta').value;
+  if (!desde || !hasta) { el.innerHTML = 'Elige las dos fechas.'; return; }
+  if (desde > hasta)    { el.innerHTML = '⚠️ La fecha "Desde" es posterior a "Hasta".'; return; }
+  const lista = gastosParaExportar();
+  el.innerHTML = lista.length
+    ? `<b>${lista.length}</b> gasto(s) · Total <b>${fmtLPS(lista.reduce((s,g)=>s+(+g.total||0),0))}</b> · ISV ${fmtLPS(lista.reduce((s,g)=>s+(+g.isv||0),0))}`
+    : 'No hay gastos en ese período.';
+}
+
+function observacionesGasto(g, todos) {
+  const o = [], n = x => String(x||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  if (!g.no_factura) o.push('Sin No. de factura');
+  if (!g.rtn_proveedor && (+g.isv||0) > 0) o.push('Tiene ISV pero no tiene RTN del proveedor');
+  if (g.rtn_proveedor && n(g.rtn_proveedor).length !== 14) o.push(`RTN con ${n(g.rtn_proveedor).length} dígitos (debe tener 14)`);
+  if (!g.subcategoria) o.push('Sin subcategoría');
+  if (!g.centro_costo) o.push('Sin centro de costo');
+  if (Math.abs((+g.subtotal||0) + (+g.isv||0) - (+g.total||0)) > 0.02) o.push('Subtotal + ISV no cuadra con el total');
+  if (/\bsar\b/i.test(g.proveedor||'') && /isv|impuesto/i.test(g.descripcion||'')) o.push('Pago de impuesto, no es gasto operativo');
+  if (g.estado === 'anulado') o.push('ANULADO');
+  todos.forEach(h => {
+    if (h === g || (+g.total||0) < 1000 || n(h.proveedor) !== n(g.proveedor) || n(h.descripcion) !== n(g.descripcion)
+        || Math.abs((+h.total||0) - (+g.total||0)) > 1) return;
+    const [y,m,d] = (h.fecha||'').slice(0,10).split('-');
+    o.push(`Posible duplicado del ${d}/${m}/${y} (mismo proveedor, descripción y monto)`);
+  });
+  return o.join(' · ');
+}
+
+async function exportarGastosExcel() {
+  const desde = document.getElementById('gExpDesde').value, hasta = document.getElementById('gExpHasta').value;
+  if (!desde || !hasta || desde > hasta) { showToast('Revisa las fechas del período', 'error'); return; }
+  const btn = document.getElementById('btnExportGastos');
+  btn.disabled = true; btn.textContent = '⏳ Generando...';
+  try {
+    await cargarGastos();               // datos frescos de la base
+    const lista = gastosParaExportar();
+    if (!lista.length) { showToast('No hay gastos en ese período', 'warn'); return; }
+
+    const LPS = '"L "#,##0.00', cap = s => s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : '';
+    const serial = iso => { const [y,m,d] = iso.slice(0,10).split('-').map(Number); return (Date.UTC(y,m-1,d) - Date.UTC(1899,11,30)) / 864e5; };
+    const fTxt = iso => iso.split('-').reverse().join('/');
+    const r2 = x => Math.round(x*100)/100;
+    const sum = k => r2(lista.reduce((s,g)=>s+(+g[k]||0),0));
+    const n = lista.length, last = n + 1;
+
+    // ── Detalle ──
+    const HD = ['Fecha','Categoría','Subcategoría','Descripción','Proveedor','RTN proveedor','No. factura','CAI','Método de pago','Centro de costo','Subtotal','ISV','Total','ISV acreditable','Recurrente','Estado','Registrado por','Notas','Observaciones'];
+    const det = [HD, ...lista.map(g => [
+      {t:'n', v:serial(g.fecha), z:'dd/mm/yyyy'}, g.categoria||'', g.subcategoria||'', cap(g.descripcion), cap(g.proveedor),
+      g.rtn_proveedor||'', g.no_factura||'', g.cai||'', g.metodo_pago||'', g.centro_costo||'',
+      {t:'n', v:+g.subtotal||0, z:LPS}, {t:'n', v:+g.isv||0, z:LPS}, {t:'n', v:+g.total||0, z:LPS},
+      g.isv_acreditable ? 'Sí' : 'No', g.es_recurrente ? 'Sí' : 'No', (GESTADOS[g.estado]||{}).label || cap(g.estado),
+      g.registrado_por||'', g.notas||'', observacionesGasto(g, lista)
+    ])];
+    det.push(['TOTAL','','','','','','','','','',
+      {t:'n', f:`SUBTOTAL(109,K2:K${last})`, v:sum('subtotal'), z:LPS},
+      {t:'n', f:`SUBTOTAL(109,L2:L${last})`, v:sum('isv'), z:LPS},
+      {t:'n', f:`SUBTOTAL(109,M2:M${last})`, v:sum('total'), z:LPS}]);
+    const wsD = XLSX.utils.aoa_to_sheet(det);
+    wsD['!cols'] = [11,13,22,44,32,17,22,14,16,16,14,13,14,10,11,10,17,30,60].map(w => ({wch:w}));
+    wsD['!autofilter'] = { ref: `A1:S${last}` };
+
+    // ── Resumen (fórmulas contra Detalle, con su valor ya calculado) ──
+    const rg = c => `Detalle!$${c}$2:$${c}$${last}`;
+    const conObs = det.slice(1, last).filter(r => r[18]).length;
+    const conFact = lista.filter(g => g.no_factura).length;
+    const periodo = `${fTxt(desde)} al ${fTxt(hasta)}`;
+    const res = [
+      [parametros.razonSocial || 'Focus Store, S. de R.L.'],
+      ['RTN ' + (parametros.rtnEmpresa || '08019021271494')],
+      ['Reporte de gastos · ' + periodo],
+      [`Generado el ${fTxt(_isoLocal(new Date()))} por ${currentUser?.nombre || ''} desde Precio Inteligente. Montos en lempiras.`],
+      [],
+      ['Totales del período', 'Monto'],
+      ['Cantidad de gastos', {t:'n', f:`COUNTA(${rg('A')})`, v:n}],
+      ['Subtotal (sin ISV)', {t:'n', f:`SUM(${rg('K')})`, v:sum('subtotal'), z:LPS}],
+      ['ISV registrado en las facturas', {t:'n', f:`SUM(${rg('L')})`, v:sum('isv'), z:LPS}],
+      ['ISV marcado como acreditable', {t:'n', f:`SUMIFS(${rg('L')},${rg('N')},"Sí")`, v:r2(lista.filter(g=>g.isv_acreditable).reduce((s,g)=>s+(+g.isv||0),0)), z:LPS}],
+      ['Total gastos', {t:'n', f:`SUM(${rg('M')})`, v:sum('total'), z:LPS}],
+      ['Gastos con No. de factura', {t:'n', f:`COUNTIF(${rg('G')},"?*")`, v:conFact}],
+      ['Gastos sin No. de factura', {t:'n', f:`COUNTBLANK(${rg('G')})`, v:n - conFact}],
+    ];
+    const bloque = (titulo, campo, letra) => {
+      res.push([], [titulo, 'Total', 'ISV', 'Cantidad', '% del total']);
+      const grp = {}, tot = sum('total') || 1;
+      lista.forEach(g => { const k = g[campo] || '(sin asignar)'; const x = grp[k] = grp[k] || {t:0,i:0,c:0}; x.t += +g.total||0; x.i += +g.isv||0; x.c++; });
+      Object.entries(grp).sort((a,b) => b[1].t - a[1].t).forEach(([k, v]) => {
+        const cr = k === '(sin asignar)' ? '""' : `"${k.replace(/"/g,'""')}"`, r = res.length + 1;
+        res.push([k,
+          {t:'n', f:`SUMIFS(${rg('M')},${rg(letra)},${cr})`, v:r2(v.t), z:LPS},
+          {t:'n', f:`SUMIFS(${rg('L')},${rg(letra)},${cr})`, v:r2(v.i), z:LPS},
+          {t:'n', f:`COUNTIFS(${rg(letra)},${cr})`, v:v.c},
+          {t:'n', f:`IFERROR(B${r}/SUM(${rg('M')}),0)`, v:v.t/tot, z:'0.0%'}]);
+      });
+    };
+    bloque('Por categoría', 'categoria', 'B');
+    bloque('Por subcategoría', 'subcategoria', 'C');
+    bloque('Por centro de costo', 'centro_costo', 'J');
+    bloque('Por método de pago', 'metodo_pago', 'I');
+    res.push([], ['Notas']);
+    if (conObs) res.push([`• ${conObs} gasto(s) tienen observaciones (columna "Observaciones" de la hoja Detalle): facturas o RTN faltantes, subcategoría vacía o posibles duplicados.`]);
+    if (document.getElementById('gExpFiltros').checked) res.push(['• Exportado con los filtros de categoría, estado y centro que estaban en pantalla.']);
+    res.push([document.getElementById('gExpAnulados').checked ? '• Incluye gastos anulados (marcados en Observaciones).' : '• No incluye gastos anulados.']);
+    const wsR = XLSX.utils.aoa_to_sheet(res);
+    wsR['!cols'] = [{wch:50},{wch:17},{wch:15},{wch:10},{wch:12}];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsR, 'Resumen');
+    XLSX.utils.book_append_sheet(wb, wsD, 'Detalle');
+
+    // Nombre: "Octubre 2026" si es un mes completo; si no, el rango
+    const [y1,m1,d1] = desde.split('-').map(Number), [y2,m2,d2] = hasta.split('-').map(Number);
+    const mesCompleto = y1===y2 && m1===m2 && d1===1 && d2===new Date(y2,m2,0).getDate();
+    const nomMes = new Date(y1,m1-1,1).toLocaleDateString('es-HN',{month:'long',year:'numeric'}).replace(' de ',' ');
+    const nombre = `Gastos Focus Store - ${mesCompleto ? cap(nomMes) : desde + ' a ' + hasta}.xlsx`;
+
+    const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+    const url = URL.createObjectURL(new Blob([wbout], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const a = document.createElement('a');
+    a.href = url; a.download = nombre;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
+    addHistorial(`Gastos exportados a Excel: ${periodo} (${n})`, 'Config');
+    showToast(`✅ Descargado: ${nombre}`, 'success');
+    document.getElementById('modalExportGastos').style.display = 'none';
+  } catch (e) {
+    showToast('❌ Error al exportar: ' + e.message, 'error');
+  } finally {
+    btn.disabled = false; btn.textContent = '📥 Descargar Excel';
+  }
+}
+
 function renderReportesGastos() {
   const panel = document.getElementById('gastosReportes');
   if (!panel) return;
@@ -18080,6 +18261,41 @@ function initCalculadora() {
 }
 
 </script>
+
+<!-- ══ MODAL EXPORTAR GASTOS ═════════════════════════════════════ -->
+<div id="modalExportGastos" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.65);align-items:flex-start;justify-content:center;overflow-y:auto;padding:30px 16px">
+  <div style="background:var(--bg2);border-radius:12px;width:100%;max-width:480px;box-shadow:0 20px 60px rgba(0,0,0,.5);margin:auto">
+    <div style="display:flex;align-items:center;justify-content:space-between;padding:18px 20px;border-bottom:1px solid var(--border)">
+      <div style="font-size:16px;font-weight:800">📥 Exportar gastos a Excel</div>
+      <button onclick="document.getElementById('modalExportGastos').style.display='none'" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text2);line-height:1">✕</button>
+    </div>
+    <div style="padding:20px;display:flex;flex-direction:column;gap:14px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="btn btn-ghost btn-sm" onclick="periodoExportGastos('mes')">Este mes</button>
+        <button class="btn btn-ghost btn-sm" onclick="periodoExportGastos('mesAnt')">Mes anterior</button>
+        <button class="btn btn-ghost btn-sm" onclick="periodoExportGastos('anio')">Este año</button>
+        <button class="btn btn-ghost btn-sm" onclick="periodoExportGastos('anioAnt')">Año anterior</button>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div>
+          <label style="font-size:12px;color:var(--text3);display:block;margin-bottom:4px">Desde</label>
+          <input type="date" id="gExpDesde" onchange="resumenExportGastos()" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg3);color:var(--text)">
+        </div>
+        <div>
+          <label style="font-size:12px;color:var(--text3);display:block;margin-bottom:4px">Hasta</label>
+          <input type="date" id="gExpHasta" onchange="resumenExportGastos()" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg3);color:var(--text)">
+        </div>
+      </div>
+      <label style="font-size:13px;color:var(--text2);cursor:pointer"><input type="checkbox" id="gExpFiltros" onchange="resumenExportGastos()" style="vertical-align:middle"> Aplicar también los filtros de categoría, estado y centro de la pantalla</label>
+      <label style="font-size:13px;color:var(--text2);cursor:pointer"><input type="checkbox" id="gExpAnulados" onchange="resumenExportGastos()" style="vertical-align:middle"> Incluir gastos anulados</label>
+      <div id="gExpResumen" style="font-size:13px;color:var(--text2);background:var(--bg3);border:1px solid var(--border);border-radius:8px;padding:10px 12px"></div>
+    </div>
+    <div style="padding:14px 20px;border-top:1px solid var(--border);display:flex;gap:10px;justify-content:flex-end">
+      <button onclick="document.getElementById('modalExportGastos').style.display='none'" class="btn btn-ghost">Cancelar</button>
+      <button onclick="exportarGastosExcel()" id="btnExportGastos" class="btn btn-primary" style="font-weight:700">📥 Descargar Excel</button>
+    </div>
+  </div>
+</div>
 
 <!-- ══ MODAL GASTOS ══════════════════════════════════════════════ -->
 <div id="modalGastos" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.65);align-items:flex-start;justify-content:center;overflow-y:auto;padding:30px 16px">
