@@ -5859,20 +5859,89 @@ async function verHistorialPrecio(pendId) {
   prop.tipoCambio = parseFloat(p.tipoCambio) || parseFloat(orig.tipoCambio) || tcGlobal();
   const ca = calcProd(orig), cp = calcProd(prop);
 
+  const tok = ++_hpTok;
   const body = document.getElementById('histPrecioBody');
   body.innerHTML = _hpCabecera(p, orig)
-    + '<div id="histPrecioLista"><div style="color:var(--text3);font-size:12px;padding:14px 0">⏳ Cargando historial…</div></div>'
+    + '<div id="histCostoLista"><div style="color:var(--text3);font-size:12px;padding:14px 0">⏳ Cargando historial de costos…</div></div>'
+    + '<div id="histPrecioLista"></div>'
     + '<div id="histPrecioVentas"></div>'
     + _hpComparacion(orig, prop, ca, cp);
   abrirModal('modalHistPrecio');
+  // Historial de costo y envío (se registra en la base desde el 08/12/2026)
+  const pCostos = sb.rpc('historial_costo_producto', { p_user: currentUser?.user || '', p_producto_id: orig.id })
+    .then(({ data, error }) => { if (error) throw error; return Array.isArray(data) ? data : []; })
+    .catch(e => { console.warn('Historial de costos:', e?.message || e); return null; });
   try {
     if (!_ventasCargadas) await cargarVentasYClientes();
   } catch (e) { console.warn('Historial: no se pudieron cargar ventas', e); }
+  const costos = await pCostos;
+  if (tok !== _hpTok) return; // se abrió otro producto mientras cargaba
+  const elC = document.getElementById('histCostoLista');
+  if (elC) elC.innerHTML = _hpCostos(p, prop, orig, costos);
   const filas = _hpFilasVentas(orig.id);
   const elL = document.getElementById('histPrecioLista');
   if (elL) elL.innerHTML = _hpLista(p, filas, ca, cp);
   const elV = document.getElementById('histPrecioVentas');
   if (elV) elV.innerHTML = _hpResumenVentas(filas, ca, cp);
+}
+let _hpTok = 0;
+
+// Fecha del pedido ("8/12/2026, 10:05 a. m.") → "08/12/26"
+function _hpFechaPend(p) {
+  const m = String(p._fechaPendiente || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? m[1].padStart(2, '0') + '/' + m[2].padStart(2, '0') + '/' + m[3].slice(2) : 'Pendiente';
+}
+function _hpFechaHora(ts) {
+  const d = new Date(ts);
+  if (isNaN(d)) return '—';
+  return d.toLocaleDateString('es-HN', { day: '2-digit', month: '2-digit', year: '2-digit' })
+    + ' <span style="color:var(--text3)">' + d.toLocaleTimeString('es-HN', { hour: '2-digit', minute: '2-digit' }) + '</span>';
+}
+
+// Historial de costo y envío en lempiras: propuesto + cada cambio guardado
+function _hpCostos(p, prop, orig, costos) {
+  const tit = '<div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">Historial de costo y envío (lempiras)</div>';
+  if (costos === null) return tit + '<div style="color:var(--text3);font-size:12px;margin-bottom:16px">No se pudo cargar el historial de costos.</div>';
+  const costoL = x => ((Number(x.costoUSD) || 0) + (Number(x.costoExtra) || 0)) * (parseFloat(x.tipoCambio) || tcGlobal());
+  const usdTxt = (c, ex, tc) => `${fmtUSD(c)}${Number(ex) > 0 ? ' + ' + fmtUSD(ex) : ''} × ${Number(tc) || '—'}`;
+  const totActual = costoL(orig) + (Number(orig.fleteL) || 0);
+  const cP = costoL(prop), eP = Number(prop.fleteL) || 0;
+  const fechaProp = _hpFechaPend(p);
+  const fila = (fecha, c, e, que, estilo) => `<tr style="border-top:1px solid rgba(255,255,255,.05);${estilo || ''}">
+      <td style="padding:7px 10px;white-space:nowrap">${fecha}</td>
+      <td style="padding:7px 10px;text-align:right;white-space:nowrap">${fmtLPS(c)}</td>
+      <td style="padding:7px 10px;text-align:right;white-space:nowrap">${fmtLPS(e)}</td>
+      <td style="padding:7px 10px;text-align:right;font-weight:800;white-space:nowrap">${fmtLPS(c + e)}</td>
+      <td style="padding:7px 10px">${que}</td></tr>`;
+  const rows = [fila(_hpEsc(fechaProp), cP, eP,
+    `🟡 <strong>Propuesto</strong> por ${_hpEsc(p._ingresadoPor || '—')} · pendiente &nbsp;${_tagCambioPrecio(totActual, cP + eP, 'costo')}
+     <div style="font-size:11px;color:var(--text3)">${usdTxt(prop.costoUSD, prop.costoExtra, parseFloat(prop.tipoCambio) || tcGlobal())}</div>`,
+    'background:rgba(255,193,0,.07)')];
+  costos.forEach((h, i) => {
+    const prev = costos[i + 1];
+    const tag = prev ? _tagCambioPrecio(prev.costo_total_lps, h.costo_total_lps, 'costo') : '';
+    let que;
+    if (h.origen === 'base') que = '📌 Valor al iniciar el registro';
+    else if (h.origen === 'alta') que = '🆕 Alta del producto' + (h.usuario ? ' · ' + _hpEsc(h.usuario) : '');
+    else que = '📝 ' + (h.solicitado_por ? 'Aprobó ' : 'Editó ') + _hpEsc(h.usuario || 'sistema')
+      + (h.solicitado_por ? ' · pidió ' + _hpEsc(h.solicitado_por) : '');
+    const modificado = h.pedido_costo_usd != null && (
+      Math.abs((Number(h.pedido_costo_usd) || 0) - (Number(h.costo_usd) || 0)) > 0.004 ||
+      Math.abs((Number(h.pedido_envio_lps) || 0) - (Number(h.envio_lps) || 0)) > 0.004);
+    que += ` &nbsp;${tag}<div style="font-size:11px;color:var(--text3)">${usdTxt(h.costo_usd, h.costo_extra, h.tipo_cambio)}</div>`;
+    if (modificado) que += `<div style="font-size:11px;color:var(--gold)">✏️ Modificado al aprobar: se pidió ${fmtUSD(h.pedido_costo_usd)} y envío ${fmtLPS(h.pedido_envio_lps)}</div>`;
+    rows.push(fila(_hpFechaHora(h.fecha), Number(h.costo_lps) || 0, Number(h.envio_lps) || 0, que));
+  });
+  return tit + `
+    <div style="border:1px solid var(--border);border-radius:10px;overflow:auto;max-height:300px">
+      <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+        <thead><tr style="background:rgba(0,0,0,.35);font-size:10.5px;color:var(--text3);text-transform:uppercase;position:sticky;top:0">
+          <th style="padding:7px 10px;text-align:left">Fecha</th><th style="padding:7px 10px;text-align:right">Costo</th>
+          <th style="padding:7px 10px;text-align:right">Envío</th><th style="padding:7px 10px;text-align:right">Total</th>
+          <th style="padding:7px 10px;text-align:left">Detalle</th></tr></thead>
+        <tbody>${rows.join('')}</tbody>
+      </table></div>
+    <div style="font-size:11px;color:var(--text3);margin:6px 2px 16px">Costo = (costo proveedor + extra) × tasa. Se guarda cada cambio de costo, tasa o envío desde el 08/12/2026, también si lo modificas al aprobar.</div>`;
 }
 
 // Ventas del producto (las registradas en Precio Inteligente), más recientes primero
@@ -5892,7 +5961,7 @@ function _hpFilasVentas(prodId) {
 
 // Listado: fecha y precio — propuesto, actual y cada venta
 function _hpLista(p, filas, ca, cp) {
-  const fechaProp = String(p._fechaPendiente || '').split(',')[0].trim() || 'Pendiente';
+  const fechaProp = _hpFechaPend(p);
   const roiTd = r => `<td style="padding:7px 10px;text-align:right;color:${r == null ? 'var(--text3)' : (r >= 0 ? 'var(--green)' : 'var(--red)')}">${r == null ? '—' : fmtPct(r)}</td>`;
   const costoTd = c => `<td style="padding:7px 10px;text-align:right;color:var(--text2)">${c > 0 ? fmtLPS(c) : '<span style="color:var(--gold)">⚠️ sin costo</span>'}</td>`;
   const fila = (fecha, precio, que, costo, roi, estilo) => `<tr style="border-top:1px solid rgba(255,255,255,.05);${estilo || ''}">
