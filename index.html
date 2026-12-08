@@ -545,6 +545,7 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
             </div>
           </div>
           <div class="btn-row" style="margin-top:20px;justify-content:flex-end">
+            <button class="btn btn-ghost" id="epBtnHist" style="margin-right:auto;display:none" onclick="verHistorialPrecio(pendienteEditandoId)">📈 Historial de precios</button>
             <button class="btn btn-danger" onclick="rechazarPendiente()">❌ Rechazar</button>
             <button class="btn btn-success" onclick="aprobarPendiente()">✅ Aprobar Producto</button>
           </div>
@@ -563,6 +564,17 @@ tbody td { padding: 11px 14px; color: var(--text); white-space: nowrap; }
 
       </div>
     </div>
+  </div>
+</div>
+
+<!-- MODAL HISTORIAL DE PRECIOS (Aprobaciones) -->
+<div class="modal-overlay" id="modalHistPrecio">
+  <div class="modal" style="max-width:860px;width:95vw">
+    <div class="modal-header">
+      <div class="modal-title">📈 Historial de precios</div>
+      <button class="modal-close" onclick="cerrarModal('modalHistPrecio')">✕</button>
+    </div>
+    <div class="modal-body" id="histPrecioBody" style="max-height:80vh;overflow-y:auto"></div>
   </div>
 </div>
 
@@ -5608,6 +5620,14 @@ function renderAprobacion() {
   };
   lista.innerHTML = productosPendientes.map(p => {
     const c = calcProd({ ...p, ...pendienteConEstrategia(p) });
+    // Edición: comparar contra el producto tal como está aprobado hoy
+    const orig = p._editaId ? productos.find(x => x.id === p._editaId) : null;
+    const co = orig ? calcProd(orig) : null;
+    const antes = (v, fmt, modo) => co
+      ? `<div style="font-size:10.5px;color:var(--text3);font-weight:500;margin-top:2px;white-space:nowrap">antes ${fmt(v)} ${_tagCambioPrecio(v, modo.ahora, modo.tipo)}</div>`
+      : '';
+    const tcAntes = orig ? (parseFloat(orig.tipoCambio) || tcGlobal()) : 0;
+    const tcAhora = parseFloat(p.tipoCambio) || tcAntes || tcGlobal();
     const est = _estadoCfg[p.estado] || _estadoCfg['Nuevo'];
     const estBadge = `<span class="aprob-badge-pend" style="background:${est.bg};color:${est.c}">${est.ic} ${p.estado||'Nuevo'}</span>`;
     const url1Link = p.url1 ? `<a href="${p.url1}" target="_blank" title="Abrir URL 1: ${p.url1}" onclick="event.stopPropagation()" style="text-decoration:none;font-size:15px;margin-left:6px;vertical-align:middle" onmouseenter="this.style.opacity=.7" onmouseleave="this.style.opacity=1">🔗</a>` : '';
@@ -5620,9 +5640,10 @@ function renderAprobacion() {
           ? '<span class="aprob-badge-pend" style="background:rgba(61,106,255,.15);color:var(--accent)">✏️ Edición de producto existente</span>'
           : '<span class="aprob-badge-pend">⏳ Producto nuevo</span>'}</div>
         <div class="aprob-card-meta">
-          <div class="aprob-meta-item"><div class="aprob-meta-label">Costo USD</div><div class="aprob-meta-value">${fmtUSD(p.costoUSD)}</div></div>
+          <div class="aprob-meta-item"><div class="aprob-meta-label">Costo USD</div><div class="aprob-meta-value">${fmtUSD(p.costoUSD)}</div>${co ? antes(orig.costoUSD, fmtUSD, {ahora:p.costoUSD, tipo:'costo'}) : ''}</div>
           <div class="aprob-meta-item"><div class="aprob-meta-label">Precio c/ISV</div><div class="aprob-meta-value" style="color:var(--green)">${fmtLPS(c.precioConISV)}</div></div>
-          <div class="aprob-meta-item"><div class="aprob-meta-label">Precio Final</div><div class="aprob-meta-value" style="color:var(--accent3)">${fmtLPS(c.precioFinalDesc)}</div></div>
+          <div class="aprob-meta-item"><div class="aprob-meta-label">Precio Final</div><div class="aprob-meta-value" style="color:var(--accent3)">${fmtLPS(c.precioFinalDesc)}</div>${co ? antes(co.precioFinalDesc, fmtLPS, {ahora:c.precioFinalDesc, tipo:'precio'}) : ''}</div>
+          ${co && Math.abs(tcAhora - tcAntes) > 0.0001 ? `<div class="aprob-meta-item"><div class="aprob-meta-label">Tasa</div><div class="aprob-meta-value">${tcAhora}</div><div style="font-size:10.5px;color:var(--text3);font-weight:500;margin-top:2px">antes ${tcAntes}</div></div>` : ''}
           <div class="aprob-meta-item"><div class="aprob-meta-label">Banda</div><div class="aprob-meta-value">${c.bandaEfectiva}</div></div>
           <div class="aprob-meta-item"><div class="aprob-meta-label">Nivel compra</div><div class="aprob-meta-value">${p.nivel||'Normal'}</div></div>
           <div class="aprob-meta-item"><div class="aprob-meta-label">ROI</div><div class="aprob-meta-value" style="color:${c.roi>=c.roiRef?'var(--green)':'var(--red)'}">${fmtPct(c.roi)}</div></div>
@@ -5632,6 +5653,7 @@ function renderAprobacion() {
       </div>
       <div class="aprob-card-actions">
         <button class="btn btn-primary btn-sm" onclick="abrirEditarPendiente('${p.id}')">✏️ Revisar / Editar</button>
+        ${orig ? `<button class="btn btn-ghost btn-sm" onclick="verHistorialPrecio('${p.id}')">📈 Historial</button>` : ''}
         <button class="btn btn-success btn-sm" onclick="aprobarDirecto('${p.id}')">✅ Aprobar</button>
         <button class="btn btn-danger btn-sm" onclick="rechazarDirecto('${p.id}')">❌ Rechazar</button>
       </div>
@@ -5677,6 +5699,8 @@ function abrirEditarPendiente(id) {
   const _ce = parseFloat(p.costoExtra) || 0;
   _epExtraAuto = !_ce || Math.abs(_ce - reservaDe(p.costoUSD)) < 0.011;
   actualizarHintReservaPend();
+  const _btnHist = document.getElementById('epBtnHist');
+  if (_btnHist) _btnHist.style.display = (p._editaId && productos.some(x => x.id === p._editaId)) ? '' : 'none';
   abrirModal('modalEditarPendiente');
   // Aplicar la estrategia de extra-financiamiento y refrescar la vista previa
   recalcPendientePreview();
@@ -5751,6 +5775,16 @@ function recalcPendientePreview() {
 
   const bandaColor = { Bajo:'#e67e22', Medio:'#3d6aff', Alto:'#00c8a0', Premium:'#a29bfe' }[c.bandaEfectiva] || 'var(--accent)';
   const roiOk = c.roi >= c.roiRef;
+  const _orig = p._editaId ? productos.find(x => x.id === p._editaId) : null;
+  const _co = _orig ? calcProd(_orig) : null;
+  const bloqueActual = _co ? `
+    <div style="background:rgba(0,0,0,.2);border:1px solid rgba(255,193,0,.25);border-radius:10px;padding:12px">
+      <div style="font-size:9px;color:var(--text3);text-transform:uppercase;font-weight:600;margin-bottom:4px">Precio actual (aprobado)</div>
+      <div style="font-size:16px;font-weight:800;color:var(--text)">${fmtLPS(_co.precioFinalDesc)}</div>
+      <div style="font-size:11px;margin-top:3px">${_tagCambioPrecio(_co.precioFinalDesc, c.precioFinalDesc, 'precio')}</div>
+      <div style="font-size:11px;color:var(--text3);margin-top:5px">Costo ${fmtUSD(_orig.costoUSD)} → ${fmtUSD(edits.costoUSD)}</div>
+      <button class="btn btn-ghost btn-sm" style="margin-top:8px;width:100%" onclick="verHistorialPrecio(pendienteEditandoId)">📈 Ver historial</button>
+    </div>` : '';
 
   el.innerHTML = `
     <div style="font-size:10px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px">Vista Previa</div>
@@ -5764,6 +5798,7 @@ function recalcPendientePreview() {
       <div style="font-size:10px;color:var(--text2);text-transform:uppercase;font-weight:600;margin-bottom:4px">Precio Final c/Desc</div>
       <div style="font-size:20px;font-weight:800;color:var(--accent3);line-height:1">${fmtLPS(c.precioFinalDesc)}</div>
     </div>
+    ${bloqueActual}
 
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <div style="background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:12px 10px;text-align:center">
@@ -5788,6 +5823,202 @@ function recalcPendientePreview() {
     </div>
 
     <div style="font-size:10px;color:var(--text3);text-align:center;padding-top:4px">🔄 Se actualiza en tiempo real</div>`;
+}
+
+// ── Historial de precios (Aprobaciones) ──
+function _hpEsc(t) {
+  return String(t == null ? '' : t).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function _hpFecha(f) {
+  const s = String(f || '').slice(0, 10);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1].slice(2)}` : (s || '—');
+}
+// "▲ +7.1%" / "▼ −17.8%" / "= sin cambio".
+// tipo 'costo': subir es malo (rojo) · 'bueno': subir es bueno (verde) · 'precio': neutro (dorado/azul)
+function _tagCambioPrecio(antes, ahora, tipo) {
+  const a = Number(antes) || 0, b = Number(ahora) || 0;
+  if (!a) return '';
+  const d = (b - a) / a;
+  if (Math.abs(d) < 0.0005) return '<span style="color:var(--text3)">= sin cambio</span>';
+  const sube = d > 0;
+  let col = sube ? 'var(--gold)' : 'var(--accent)';
+  if (tipo === 'costo') col = sube ? 'var(--red)' : 'var(--green)';
+  if (tipo === 'bueno') col = sube ? 'var(--green)' : 'var(--red)';
+  return `<span style="color:${col};font-weight:700">${sube ? '▲ +' : '▼ −'}${Math.abs(d * 100).toFixed(1)}%</span>`;
+}
+
+async function verHistorialPrecio(pendId) {
+  const p = productosPendientes.find(x => x.id === pendId);
+  if (!p) return;
+  const orig = p._editaId ? productos.find(x => x.id === p._editaId) : null;
+  if (!orig) { showToast('Este producto es nuevo: todavía no tiene precio anterior', 'info'); return; }
+  // Propuesta: si el modal de revisión está abierto sobre este pendiente, usar lo que hay en el formulario
+  const enForm = pendienteEditandoId === pendId && document.getElementById('modalEditarPendiente')?.classList.contains('open');
+  const prop = enForm ? { ...p, ...leerFormEditarPendiente() } : { ...p, ...pendienteConEstrategia(p) };
+  prop.tipoCambio = parseFloat(p.tipoCambio) || parseFloat(orig.tipoCambio) || tcGlobal();
+  const ca = calcProd(orig), cp = calcProd(prop);
+
+  const body = document.getElementById('histPrecioBody');
+  body.innerHTML = _hpCabecera(p, orig) + _hpComparacion(orig, prop, ca, cp)
+    + '<div id="histPrecioVentas"><div style="color:var(--text3);font-size:12px;padding:14px 0">⏳ Cargando ventas…</div></div>';
+  abrirModal('modalHistPrecio');
+  try {
+    if (!_ventasCargadas) await cargarVentasYClientes();
+  } catch (e) { console.warn('Historial: no se pudieron cargar ventas', e); }
+  const el = document.getElementById('histPrecioVentas');
+  if (el) el.innerHTML = _hpVentas(orig.id, ca, cp);
+}
+
+function _hpCabecera(p, orig) {
+  const img = orig.imagen || p.imagen;
+  return `
+    <div style="display:flex;gap:14px;align-items:center;margin-bottom:16px">
+      <div style="width:56px;height:56px;border-radius:8px;background:var(--bg4);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0">${img ? `<img src="${_hpEsc(img)}" style="width:100%;height:100%;object-fit:contain">` : '📦'}</div>
+      <div style="min-width:0">
+        <div style="font-size:15px;font-weight:800">${_hpEsc(orig.producto)}</div>
+        <div style="font-size:12px;color:var(--text2);margin-top:2px">SKU: ${_hpEsc(orig.sku || '—')} &nbsp;·&nbsp; Stock actual: ${parseInt(orig.cantidad) || 0}</div>
+        <div style="font-size:12px;color:var(--text3);margin-top:2px">Cambio pedido por <strong style="color:var(--text2)">${_hpEsc(p._ingresadoPor || '—')}</strong>${p._fechaPendiente ? ' el ' + _hpEsc(p._fechaPendiente) : ''}</div>
+      </div>
+    </div>`;
+}
+
+function _hpComparacion(o, n, ca, cp) {
+  const tcO = parseFloat(o.tipoCambio) || tcGlobal();
+  const tcN = parseFloat(n.tipoCambio) || tcO;
+  const num = (v, d = 2) => (Number(v) || 0).toFixed(d);
+  const pctAj = v => ((Number(v) || 0) * 100 >= 0 ? '+' : '') + ((Number(v) || 0) * 100).toFixed(1) + '%';
+  const filas = [
+    ['Costo proveedor (USD)', o.costoUSD, n.costoUSD, fmtUSD, 'costo'],
+    ['Costo extra (USD)', o.costoExtra, n.costoExtra, fmtUSD, 'costo'],
+    ['Flete (L)', o.fleteL, n.fleteL, fmtLPS, 'costo'],
+    ['Tasa de cambio', tcO, tcN, v => num(v), 'costo'],
+    ['Costo total (L)', ca.costoTotalLPS, cp.costoTotalLPS, fmtLPS, 'costo', true],
+    ['Banda · Nivel', `${ca.bandaEfectiva} · ${o.nivel || 'Normal'}`, `${cp.bandaEfectiva} · ${n.nivel || 'Normal'}`, null],
+    ['Ajuste manual', o.ajusteManual, n.ajusteManual, pctAj, null],
+    ['Descuento', Number(o.descuento) || 0, Number(n.descuento) || 0, v => num(v, 1) + '%', null],
+    ['Precio c/ISV', ca.precioConISV, cp.precioConISV, fmtLPS, 'precio'],
+    ['Precio final', ca.precioFinalDesc, cp.precioFinalDesc, fmtLPS, 'precio', true],
+    ['Utilidad por unidad', ca.utilBrutaLPS, cp.utilBrutaLPS, fmtLPS, 'bueno'],
+    ['ROI', ca.roi, cp.roi, fmtPct, 'bueno'],
+  ];
+  const tr = filas.map(([lbl, a, b, fmt, tipo, fuerte]) => {
+    const txtA = fmt ? fmt(a) : _hpEsc(a), txtB = fmt ? fmt(b) : _hpEsc(b);
+    const cambia = fmt ? Math.abs((Number(b) || 0) - (Number(a) || 0)) > 0.0049 : String(a) !== String(b);
+    const tag = !cambia ? '<span style="color:var(--text3)">=</span>'
+      : (tipo && Number(a) ? _tagCambioPrecio(a, b, tipo) : '<span style="color:var(--gold);font-weight:700">cambia</span>');
+    const st = fuerte ? 'font-weight:800;' : '';
+    return `<tr style="${cambia ? 'background:rgba(255,193,0,.05)' : ''}">
+      <td style="padding:6px 10px;color:var(--text2);${st}">${lbl}</td>
+      <td style="padding:6px 10px;text-align:right;${st}">${txtA}</td>
+      <td style="padding:6px 10px;text-align:right;${st}">${txtB}</td>
+      <td style="padding:6px 10px;text-align:right;white-space:nowrap">${tag}</td></tr>`;
+  }).join('');
+  return `
+    <div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">Actual vs propuesto</div>
+    <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:18px">
+      <table style="width:100%;border-collapse:collapse;font-size:13px">
+        <thead><tr style="background:rgba(0,0,0,.25);font-size:11px;color:var(--text3);text-transform:uppercase">
+          <th style="padding:7px 10px;text-align:left">Concepto</th>
+          <th style="padding:7px 10px;text-align:right">Actual (aprobado)</th>
+          <th style="padding:7px 10px;text-align:right">Propuesto</th>
+          <th style="padding:7px 10px;text-align:right">Cambio</th></tr></thead>
+        <tbody>${tr}</tbody>
+      </table>
+    </div>`;
+}
+
+function _hpVentas(prodId, ca, cp) {
+  const filas = [];
+  (ventas || []).forEach(v => (v.items || []).forEach(it => {
+    if (it.productoId !== prodId) return;
+    const precio = Number(it.precioFinal) || 0;
+    const costo = Number(it.costoLPS) || 0;
+    const isv = it.llevaISV ? (Number(it.isvPct) > 1 ? Number(it.isvPct) / 100 : (Number(it.isvPct) || 0)) : 0;
+    const roi = costo > 0 ? (precio / (1 + isv) - costo) / costo : null;
+    filas.push({ fecha: String(v.fecha || '').slice(0, 10), vendedor: v.vendedorNombre || '—', cliente: v.clienteNombre || '—',
+                 cant: Number(it.cantidad) || 1, precio, costo, roi });
+  }));
+  const tit = '<div style="font-size:11px;font-weight:700;color:var(--text3);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">Ventas de este producto (Precio Inteligente)</div>';
+  if (!filas.length) {
+    return tit + '<div style="color:var(--text3);font-size:13px;padding:10px 0 4px">Sin ventas registradas de este producto.</div>';
+  }
+  filas.sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const unidades = filas.reduce((s, f) => s + f.cant, 0);
+  const precios = filas.map(f => f.precio).filter(x => x > 0);
+  const ult = filas[0];
+  const hace90 = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+  const rec = filas.filter(f => f.fecha >= hace90 && f.precio > 0);
+  const prom90 = rec.length ? rec.reduce((s, f) => s + f.precio * f.cant, 0) / rec.reduce((s, f) => s + f.cant, 0) : 0;
+  const kpi = (lbl, val, sub) => `<div style="background:rgba(0,0,0,.2);border:1px solid rgba(255,255,255,.06);border-radius:10px;padding:10px 12px;min-width:130px;flex:1">
+      <div style="font-size:9.5px;color:var(--text3);text-transform:uppercase;font-weight:600">${lbl}</div>
+      <div style="font-size:15px;font-weight:800;margin-top:3px">${val}</div>${sub ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">${sub}</div>` : ''}</div>`;
+  const kpis = `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+      ${kpi('Vendidas', unidades + ' u.', filas.length + ' venta' + (filas.length === 1 ? '' : 's'))}
+      ${kpi('Última venta', fmtLPS(ult.precio), _hpFecha(ult.fecha) + ' · ' + _hpEsc(ult.vendedor))}
+      ${kpi('Promedio 90 días', prom90 ? fmtLPS(prom90) : '—', rec.length ? rec.length + ' venta' + (rec.length === 1 ? '' : 's') : 'sin ventas recientes')}
+      ${kpi('Rango vendido', precios.length ? fmtLPS(Math.min(...precios)) : '—', precios.length ? 'hasta ' + fmtLPS(Math.max(...precios)) : '')}
+    </div>`;
+  const tabla = `<div style="border:1px solid var(--border);border-radius:10px;overflow:auto;max-height:280px">
+      <table style="width:100%;border-collapse:collapse;font-size:12.5px">
+        <thead><tr style="background:rgba(0,0,0,.25);font-size:10.5px;color:var(--text3);text-transform:uppercase;position:sticky;top:0">
+          <th style="padding:7px 10px;text-align:left">Fecha</th><th style="padding:7px 10px;text-align:left">Vendedor</th>
+          <th style="padding:7px 10px;text-align:left">Cliente</th><th style="padding:7px 10px;text-align:right">Cant.</th>
+          <th style="padding:7px 10px;text-align:right">Precio unit.</th><th style="padding:7px 10px;text-align:right">Costo unit.</th>
+          <th style="padding:7px 10px;text-align:right">ROI</th></tr></thead>
+        <tbody>${filas.map(f => `<tr style="border-top:1px solid rgba(255,255,255,.04)">
+          <td style="padding:6px 10px;white-space:nowrap">${_hpFecha(f.fecha)}</td>
+          <td style="padding:6px 10px">${_hpEsc(f.vendedor)}</td>
+          <td style="padding:6px 10px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_hpEsc(f.cliente)}</td>
+          <td style="padding:6px 10px;text-align:right">${f.cant}</td>
+          <td style="padding:6px 10px;text-align:right;font-weight:700">${fmtLPS(f.precio)}</td>
+          <td style="padding:6px 10px;text-align:right;color:var(--text2)">${f.costo > 0 ? fmtLPS(f.costo) : '<span style="color:var(--gold)">⚠️ sin costo</span>'}</td>
+          <td style="padding:6px 10px;text-align:right;color:${f.roi == null ? 'var(--text3)' : (f.roi >= 0 ? 'var(--green)' : 'var(--red)')}">${f.roi == null ? '—' : fmtPct(f.roi)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+  return tit + kpis + _hpGrafico(filas, ca.precioFinalDesc, cp.precioFinalDesc) + tabla;
+}
+
+// Gráfico: precio vendido y costo por fecha, con líneas del precio actual y el propuesto
+function _hpGrafico(filas, precioActual, precioProp) {
+  const pts = filas.filter(f => f.fecha && f.precio > 0).slice().sort((a, b) => a.fecha.localeCompare(b.fecha));
+  if (!pts.length) return '';
+  const W = 800, H = 190, L = 70, R = 122, T = 14, B = 26;
+  const t = f => new Date(f + 'T12:00:00').getTime();
+  let t0 = t(pts[0].fecha), t1 = t(pts[pts.length - 1].fecha);
+  if (t1 - t0 < 864e5 * 7) { t0 -= 864e5 * 7; t1 += 864e5 * 7; }
+  const vals = [...pts.map(f => f.precio), ...pts.filter(f => f.costo > 0).map(f => f.costo), precioActual, precioProp].filter(v => v > 0);
+  let y0 = Math.min(...vals), y1 = Math.max(...vals);
+  const pad = (y1 - y0) * 0.12 || y1 * 0.1 || 1; y0 = Math.max(0, y0 - pad); y1 += pad;
+  const X = ms => L + (ms - t0) / (t1 - t0) * (W - L - R);
+  const Y = v => T + (1 - (v - y0) / (y1 - y0)) * (H - T - B);
+  const k = v => v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : Math.round(v);
+  const serie = (key, color) => {
+    const ps = pts.filter(f => f[key] > 0);
+    if (!ps.length) return '';
+    const d = ps.map((f, i) => (i ? 'L' : 'M') + X(t(f.fecha)).toFixed(1) + ' ' + Y(f[key]).toFixed(1)).join(' ');
+    return `<path d="${d}" style="fill:none;stroke:${color};stroke-width:2;opacity:.85"/>`
+      + ps.map(f => `<circle cx="${X(t(f.fecha)).toFixed(1)}" cy="${Y(f[key]).toFixed(1)}" r="3.5" style="fill:${color}"><title>${_hpFecha(f.fecha)}: ${fmtLPS(f[key])}</title></circle>`).join('');
+  };
+  // Etiquetas de las líneas Actual/Nuevo: separarlas si quedan encimadas
+  let yA = Y(precioActual), yN = Y(precioProp);
+  if (Math.abs(yA - yN) < 13) {
+    const mid = (yA + yN) / 2, arribaA = precioActual >= precioProp;
+    yA = mid + (arribaA ? -6.5 : 6.5); yN = mid + (arribaA ? 6.5 : -6.5);
+  }
+  const linea = (v, color, txt, yTxt) => v > 0 ? `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" style="stroke:${color};stroke-width:1.5;stroke-dasharray:5 4"/>
+      <text x="${W - R + 6}" y="${(yTxt + 4).toFixed(1)}" style="fill:${color};font-size:11px;font-weight:700">${txt} L ${Math.round(v).toLocaleString('es-HN')}</text>` : '';
+  const grid = [0, .25, .5, .75, 1].map(q => { const v = y0 + (y1 - y0) * q;
+    return `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" style="stroke:rgba(255,255,255,.06)"/>
+      <text x="${L - 8}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" style="fill:var(--text3);font-size:10.5px">L ${k(v)}</text>`; }).join('');
+  const fx = [t0, (t0 + t1) / 2, t1].map(ms => `<text x="${X(ms).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="fill:var(--text3);font-size:10.5px">${_hpFecha(new Date(ms).toISOString())}</text>`).join('');
+  const ley = (color, txt, dash) => `<span style="display:inline-flex;align-items:center;gap:5px;margin-right:14px"><span style="width:16px;height:0;border-top:2px ${dash ? 'dashed' : 'solid'} ${color}"></span>${txt}</span>`;
+  return `<div style="border:1px solid var(--border);border-radius:10px;padding:10px 10px 4px;margin-bottom:12px">
+      <div style="font-size:11.5px;color:var(--text2);margin:0 0 4px 6px">${ley('var(--accent)', 'Precio vendido')}${ley('var(--red)', 'Costo')}${ley('var(--text2)', 'Precio actual', true)}${ley('var(--gold)', 'Propuesto', true)}</div>
+      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">${grid}${fx}
+        ${linea(precioActual, 'var(--text2)', 'Actual', yA)}${linea(precioProp, 'var(--gold)', 'Nuevo', yN)}
+        ${serie('costo', 'var(--red)')}${serie('precio', 'var(--accent)')}</svg>
+    </div>`;
 }
 
 async function aprobarPendiente() {
