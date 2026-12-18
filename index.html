@@ -13602,8 +13602,10 @@ function buscarClienteCot(q) {
 function seleccionarClienteCot(id) {
   const c=clientes.find(x=>x.id===id); if(!c) return;
   document.getElementById('cClienteNombre').value = c.nombre  || '';
+  const cRtnEl = document.getElementById('cClienteRTN');
+  if (cRtnEl) cRtnEl.value = c.rtn || '';
   document.getElementById('cClienteCiudad').value = c.ciudad  || '';
-  document.getElementById('cClienteTel').value    = c.tel     || '';
+  document.getElementById('cClienteTel').value    = c.tel     || c.tel2 || '';
   document.getElementById('cClienteEmail').value  = c.email   || '';
   document.getElementById('cClienteBuscar').value = '';
   document.getElementById('cClienteResultados').style.display='none';
